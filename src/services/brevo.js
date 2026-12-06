@@ -2,6 +2,10 @@
 // Docs: https://developers.brevo.com/
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
+function isEmailDisabled() {
+  return /^(true|1|yes)$/i.test(String(process.env.EMAIL_DISABLED || "").trim());
+}
+
 function getSender() {
   const email = process.env.BREVO_SENDER_EMAIL;
   const name = process.env.BREVO_SENDER_NAME || "CodeMasti";
@@ -10,6 +14,10 @@ function getSender() {
 }
 
 async function sendTransactionalEmail({ toEmail, templateId, params }) {
+  if (isEmailDisabled()) {
+    console.log(`[EMAIL_DISABLED] Skipped template email (templateId=${templateId}) to ${toEmail}`);
+    return;
+  }
   const apiKey = process.env.BREVO_API_KEY;
   const sender = getSender();
 
@@ -44,6 +52,10 @@ async function sendTransactionalEmail({ toEmail, templateId, params }) {
  * Send a one-off transactional email (no Brevo template). Used for OTP when BREVO_TEMPLATE_ID is unset.
  */
 async function sendSimpleEmail({ toEmail, subject, htmlContent, textContent }) {
+  if (isEmailDisabled()) {
+    console.log(`[EMAIL_DISABLED] Skipped email to ${toEmail} subject="${subject || ""}"`);
+    return;
+  }
   const apiKey = process.env.BREVO_API_KEY;
   const sender = getSender();
   if (!apiKey) {
@@ -74,6 +86,10 @@ async function sendSimpleEmail({ toEmail, subject, htmlContent, textContent }) {
 }
 
 async function sendOtpEmail({ toEmail, otp, expiresInSec }) {
+  if (isEmailDisabled()) {
+    console.log(`[EMAIL_DISABLED] Skipped OTP email to ${toEmail} (dev otp=${otp}, ttl=${expiresInSec}s)`);
+    return;
+  }
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.BREVO_SENDER_EMAIL;
   if (!apiKey || !senderEmail) {

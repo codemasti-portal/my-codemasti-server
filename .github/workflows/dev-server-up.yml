@@ -1,0 +1,138 @@
+name: Dev Server Up
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to build and deploy to dev.server.codemasti.com"
+        required: true
+        default: "dev"
+        type: string
+      enable_schedulers:
+        description: "Enable background schedulers in dev (keep false unless testing schedulers)"
+        required: false
+        default: false
+        type: boolean
+      auto_stop_hours:
+        description: "Auto-teardown after N hours (0 = manual teardown only)"
+        required: true
+        default: "6"
+        type: choice
+        options:
+          - "6"
+          - "12"
+          - "24"
+          - "0"
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: codemasti-dev-server
+  cancel-in-progress: false
+
+jobs:
+  spin-up:
+    name: Build & Start Dev Container
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'codemasti-api-dev' }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID || 'i-06d5e4dd491359e94' }}
+    steps:
+      - name: Validate required repository configuration
+        run: |
+          if [[ -z "${{ vars.AWS_ROLE_ARN }}" ]]; then
+            echo "::error::Missing repository variable AWS_ROLE_ARN. See deploy/aws-iam-policies.md for setup."
+            exit 1
+          fi
+
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push dev Docker image to ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: dev-${{ github.sha }}
+        run: |
+          IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          DEV_LATEST_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:dev"
+          docker build -t "$IMAGE_URI" -t "$DEV_LATEST_URI" .
+          docker push "$IMAGE_URI"
+          docker push "$DEV_LATEST_URI"
+          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+
+      - name: Sync lifecycle scripts and start dev container on EC2 via SSM
+        env:
+          IMAGE_URI: ${{ steps.build-image.outputs.image_uri }}
+          ENABLE_SCHEDULERS: ${{ inputs.enable_schedulers }}
+          AUTO_STOP_HOURS: ${{ inputs.auto_stop_hours }}
+        run: |
+          START_B64=$(base64 -w0 deploy/start-dev-container.sh)
+          STOP_B64=$(base64 -w0 deploy/stop-dev-container.sh)
+
+          PARAMS=$(jq -n \
+            --arg start_b64 "$START_B64" \
+            --arg stop_b64 "$STOP_B64" \
+            --arg img "$IMAGE_URI" \
+            --arg sched "$ENABLE_SCHEDULERS" \
+            --arg hours "$AUTO_STOP_HOURS" \
+            --arg region "$AWS_REGION" \
+            '{commands: [
+              "set -euo pipefail",
+              "mkdir -p /home/ec2-user/codemasti/scripts",
+              ("echo " + $start_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/start-dev-container.sh"),
+              ("echo " + $stop_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/stop-dev-container.sh"),
+              "chmod +x /home/ec2-user/codemasti/scripts/start-dev-container.sh /home/ec2-user/codemasti/scripts/stop-dev-container.sh",
+              "chown -R ec2-user:ec2-user /home/ec2-user/codemasti/scripts",
+              ("bash /home/ec2-user/codemasti/scripts/start-dev-container.sh \"" + $img + "\" \"" + $sched + "\" \"" + $hours + "\" \"" + $region + "\"")
+            ]}')
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Start codemasti-api-dev (${{ github.sha }})" \
+            --timeout-seconds 300 \
+            --parameters "$PARAMS" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $CMD_ID"
+
+          STATUS="Pending"
+          for _ in $(seq 1 60); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query "Status" \
+              --output text 2>/dev/null || echo "Pending")
+            echo "Status: $STATUS"
+            if [[ "$STATUS" != "Pending" && "$STATUS" != "InProgress" && "$STATUS" != "Delayed" ]]; then
+              break
+            fi
+          done
+
+          echo "=== SSM STDOUT ==="
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query "StandardOutputContent" --output text || true
+          echo "=== SSM STDERR ==="
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query "StandardErrorContent" --output text || true
+
+          if [[ "$STATUS" != "Success" ]]; then
+            echo "::error::SSM command finished with status: $STATUS"
+            exit 1
+          fi

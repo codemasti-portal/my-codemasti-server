@@ -14,19 +14,24 @@ const PORT = process.env.PORT || 5001;
 async function bootstrap() {
   try {
     await connectDb();
-    startMentorReminderScheduler();
-    startTimetableClassReminderScheduler();
-    startEventReminderScheduler();
-    // Mentor publish-sweep: future publish_date slots that were never fanout'd.
-    setInterval(() => {
-      runMentorPublishSweepTick().catch((e) => {
-        console.error("[MENTOR_PUBLISH_SWEEP_TICK_FAILED]", e?.message || e);
-      });
-    }, 60 * 1000);
-    runMentorPublishSweepTick().catch(() => {});
-    startAssignmentReleaseNotificationScheduler();
-    startNotificationCleanupScheduler();
-    startMonthlyInvoiceScheduler();
+    const schedulersDisabled = /^(true|1|yes)$/i.test(String(process.env.DISABLE_SCHEDULERS || "").trim());
+    if (!schedulersDisabled) {
+      startMentorReminderScheduler();
+      startTimetableClassReminderScheduler();
+      startEventReminderScheduler();
+      // Mentor publish-sweep: future publish_date slots that were never fanout'd.
+      setInterval(() => {
+        runMentorPublishSweepTick().catch((e) => {
+          console.error("[MENTOR_PUBLISH_SWEEP_TICK_FAILED]", e?.message || e);
+        });
+      }, 60 * 1000);
+      runMentorPublishSweepTick().catch(() => {});
+      startAssignmentReleaseNotificationScheduler();
+      startNotificationCleanupScheduler();
+      startMonthlyInvoiceScheduler();
+    } else {
+      console.log("[SCHEDULERS] Disabled via DISABLE_SCHEDULERS=true");
+    }
     app.listen(PORT, () => {
       console.log(`CodeMasti API running on port ${PORT}`);
     });
