@@ -1,0 +1,86 @@
+name: Dev Server Down
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: codemasti-dev-server
+  cancel-in-progress: false
+
+jobs:
+  tear-down:
+    name: Stop & Clean Up Dev Container
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+    steps:
+      - name: Validate required repository configuration
+        run: |
+          if [[ -z "${{ vars.AWS_ROLE_ARN }}" || -z "${{ vars.EC2_INSTANCE_ID }}" ]]; then
+            echo "::error::Missing required repository variables AWS_ROLE_ARN or EC2_INSTANCE_ID."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Stop dev container and clean dev image on EC2 via SSM (idempotent)
+        run: |
+          STOP_B64=$(base64 -w0 deploy/stop-dev-container.sh)
+
+          PARAMS=$(jq -n \
+            --arg stop_b64 "$STOP_B64" \
+            '{commands: [
+              "set -euo pipefail",
+              "mkdir -p /home/ec2-user/codemasti/scripts",
+              ("echo " + $stop_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/stop-dev-container.sh"),
+              "chmod +x /home/ec2-user/codemasti/scripts/stop-dev-container.sh",
+              "chown -R ec2-user:ec2-user /home/ec2-user/codemasti/scripts",
+              "bash /home/ec2-user/codemasti/scripts/stop-dev-container.sh"
+            ]}')
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Stop codemasti-api-dev (manual teardown)" \
+            --timeout-seconds 180 \
+            --parameters "$PARAMS" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $CMD_ID"
+
+          STATUS="Pending"
+          for _ in $(seq 1 40); do
+            sleep 3
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query "Status" \
+              --output text 2>/dev/null || echo "Pending")
+            echo "Status: $STATUS"
+            if [[ "$STATUS" != "Pending" && "$STATUS" != "InProgress" && "$STATUS" != "Delayed" ]]; then
+              break
+            fi
+          done
+
+          echo "=== SSM STDOUT ==="
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query "StandardOutputContent" --output text || true
+          echo "=== SSM STDERR ==="
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query "StandardErrorContent" --output text || true
+
+          if [[ "$STATUS" != "Success" ]]; then
+            echo "::error::SSM command finished with status: $STATUS"
+            exit 1
+          fi
