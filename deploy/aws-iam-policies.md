@@ -12,8 +12,8 @@ Pre-filled for your AWS account and Mumbai EC2 instance:
 
 1. Open **AWS Console** → make sure top-right region is **Asia Pacific (Mumbai) `ap-south-1`** → search **Elastic Container Registry (ECR)**.
 2. In the left sidebar, click **Private registry → Repositories** → click **Create repository**.
-3. **Repository name:** `codemasti-api-dev` (keep Visibility = **Private**, leave defaults) → click **Create**.
-4. Click into `codemasti-api-dev` → left/inner tab **Lifecycle Policy** → click **Create rule**:
+3. **Repository name:** `codemasti/codemasti-api-dev` (keep Visibility = **Private**, leave defaults) → click **Create**.
+4. Click into `codemasti/codemasti-api-dev` → left/inner tab **Lifecycle Policy** → click **Create rule**:
    - **Rule priority:** `1`
    - **Rule description:** `Keep only last 2 images`
    - **Image status:** `Any`
@@ -115,7 +115,7 @@ Pre-filled for your AWS account and Mumbai EC2 instance:
            "ecr:PutImage",
            "ecr:BatchGetImage"
          ],
-         "Resource": "arn:aws:ecr:ap-south-1:205950089852:repository/codemasti-api-dev"
+         "Resource": "arn:aws:ecr:ap-south-1:205950089852:repository/codemasti/codemasti-api-dev"
        },
        {
          "Sid": "SSMSendToCodeMastiEC2Only",
@@ -150,7 +150,7 @@ Pre-filled for your AWS account and Mumbai EC2 instance:
 Go to `https://github.com/codemasti-portal/my-codemasti-server/settings/variables/actions` → **Variables** tab → **New repository variable** (no secrets needed!):
 - `AWS_ROLE_ARN` = `arn:aws:iam::205950089852:role/github-actions-codemasti-dev-deploy`
 - `AWS_REGION` = `ap-south-1`
-- `ECR_REPOSITORY` = `codemasti-api-dev`
+- `ECR_REPOSITORY` = `codemasti/codemasti-api-dev`
 - `EC2_INSTANCE_ID` = `i-06d5e4dd491359e94`
 
 *(Important GitHub Actions note: GitHub only lists `workflow_dispatch` workflows in the Actions tab once the workflow files exist on the repository's default branch `main`. Once merged to `main` — or synced — you can trigger **Dev Server Up** from the Actions tab and pick branch `dev`!)*

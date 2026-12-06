@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'codemasti-api-dev' }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'codemasti/codemasti-api-dev' }}
       EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID || 'i-06d5e4dd491359e94' }}
     steps:
       - name: Validate required repository configuration
