@@ -13,6 +13,24 @@
    - Do **not** sync `main` → `dev` using a GitHub PR with "Create a merge commit" (that creates an extra merge commit on `dev` and puts `dev` artificially ahead of `main`).
    - If `main` ever advances ahead of `dev`, fast-forward or align `dev` directly to `origin/main` (e.g., `git checkout dev && git merge --ff-only origin/main && git push origin dev`, or `git reset --hard origin/main && git push --force-with-lease origin dev` when `dev` has no unmerged changes).
 
+## Coding Style & Installed Skills (Ponytail)
+
+This repository includes the **Ponytail** ruleset (`.agents/rules/ponytail.md`) and skills under `.agents/skills/`. Always check and follow the relevant skill before coding, reviewing, or auditing:
+
+- **Default coding rules:** Read and follow [`.agents/rules/ponytail.md`](.agents/rules/ponytail.md) — favor the smallest complete change, reuse existing codebase helpers/patterns, avoid speculative abstractions, and leave a concise check for non-trivial logic without cutting validation or security.
+- **Available skills in `.agents/skills/`:**
+
+| Skill | Path | When to Use |
+|---|---|---|
+| `ponytail` | [`.agents/skills/ponytail/SKILL.md`](.agents/skills/ponytail/SKILL.md) | Any coding, bug-fix, refactor, or dependency choice task (YAGNI / smallest complete diff; levels: `lite`, `full`, `ultra`). |
+| `ponytail-review` | [`.agents/skills/ponytail-review/SKILL.md`](.agents/skills/ponytail-review/SKILL.md) | Reviewing a diff, commit, branch, or PR for bugs, security, scale, missing tests, and unnecessary code. |
+| `ponytail-audit` | [`.agents/skills/ponytail-audit/SKILL.md`](.agents/skills/ponytail-audit/SKILL.md) | Whole-repo or module-level quality/security/scale/bloat audit report (read-only). |
+| `ponytail-debt` | [`.agents/skills/ponytail-debt/SKILL.md`](.agents/skills/ponytail-debt/SKILL.md) | Listing all `shortcut:` / `ponytail:` deferral comments as a debt ledger. |
+| `ponytail-gain` | [`.agents/skills/ponytail-gain/SKILL.md`](.agents/skills/ponytail-gain/SKILL.md) | Displaying the Ponytail benchmark impact summary. |
+| `ponytail-help` | [`.agents/skills/ponytail-help/SKILL.md`](.agents/skills/ponytail-help/SKILL.md) | Quick reference for Ponytail levels, skills, and usage. |
+
+When a task matches one of the skills above, read its `SKILL.md` in `.agents/skills/<name>/SKILL.md` first and follow its instructions.
+
 ## Environments & Safety
 
 - **Production (`main`):** Runs `codemasti-api` on EC2 port `5001` with `~/codemasti/.env`, deployed automatically via `.github/workflows/prod-server-deploy.yml` (OIDC → ECR `codemasti/codemasti-api` → AWS SSM).
