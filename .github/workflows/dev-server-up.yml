@@ -23,6 +23,11 @@ on:
           - "12"
           - "24"
           - "0"
+      force_rebuild:
+        description: "Force docker build & push even if an ECR image for this commit SHA already exists"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   id-token: write
@@ -63,22 +68,42 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push dev Docker image to ECR
+      - name: Reuse existing ECR image or build & push if commit SHA is new
         id: build-image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          IMAGE_TAG: dev-${{ github.sha }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
         run: |
+          COMMIT_SHA=$(git rev-parse HEAD)
+          IMAGE_TAG="dev-${COMMIT_SHA}"
           IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
           DEV_LATEST_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:dev"
-          docker build -t "$IMAGE_URI" -t "$DEV_LATEST_URI" .
-          docker push "$IMAGE_URI"
-          docker push "$DEV_LATEST_URI"
+
+          EXISTING_TAG=""
+          if [[ "$FORCE_REBUILD" != "true" ]]; then
+            EXISTING_TAG=$(aws ecr batch-get-image \
+              --repository-name "$ECR_REPOSITORY" \
+              --image-ids "imageTag=${IMAGE_TAG}" \
+              --query "images[0].imageId.imageTag" \
+              --output text 2>/dev/null || echo "")
+          fi
+
+          if [[ "$EXISTING_TAG" == "$IMAGE_TAG" ]]; then
+            echo "✓ Reusing existing ECR image for commit ${COMMIT_SHA} (${IMAGE_URI}) — skipping docker build & push."
+          else
+            echo "→ No cached image found (or force_rebuild=true) for commit ${COMMIT_SHA}; building and pushing ${IMAGE_URI}"
+            docker build -t "$IMAGE_URI" -t "$DEV_LATEST_URI" .
+            docker push "$IMAGE_URI"
+            docker push "$DEV_LATEST_URI"
+          fi
+
           echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Sync lifecycle scripts and start dev container on EC2 via SSM
         env:
           IMAGE_URI: ${{ steps.build-image.outputs.image_uri }}
+          COMMIT_SHA: ${{ steps.build-image.outputs.commit_sha }}
           ENABLE_SCHEDULERS: ${{ inputs.enable_schedulers }}
           AUTO_STOP_HOURS: ${{ inputs.auto_stop_hours }}
         run: |
@@ -105,7 +130,7 @@ jobs:
           CMD_ID=$(aws ssm send-command \
             --instance-ids "$EC2_INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --comment "Start codemasti-api-dev (${{ github.sha }})" \
+            --comment "Start codemasti-api-dev (${COMMIT_SHA})" \
             --timeout-seconds 300 \
             --parameters "$PARAMS" \
             --query "Command.CommandId" \
