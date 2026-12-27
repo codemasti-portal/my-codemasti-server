@@ -32,9 +32,12 @@ async function bootstrap() {
     } else {
       console.log("[SCHEDULERS] Disabled via DISABLE_SCHEDULERS=true");
     }
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
       console.log(`CodeMasti API running on port ${PORT}`);
     });
+    // Keep Node's idle keep-alive timeout above Nginx's upstream keepalive_timeout (60s) to prevent 502 races.
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
   } catch (error) {
     console.error(
       "[ERROR]",
