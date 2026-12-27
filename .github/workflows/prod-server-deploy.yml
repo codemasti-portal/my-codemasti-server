@@ -81,24 +81,34 @@ jobs:
           echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy production container on EC2 via SSM
+      - name: Deploy production container and apply prod Nginx config on EC2 via SSM
         env:
           IMAGE_URI: ${{ steps.build-image.outputs.image_uri }}
           COMMIT_SHA: ${{ steps.build-image.outputs.commit_sha }}
         run: |
           DEPLOY_B64=$(base64 -w0 deploy/deploy-prod-container.sh)
+          NGINX_SCRIPT_B64=$(base64 -w0 deploy/apply-nginx-config.sh)
+          NGINX_PERF_B64=$(base64 -w0 deploy/nginx-performance.conf)
+          NGINX_PROD_B64=$(base64 -w0 deploy/nginx-codemasti.conf)
 
           PARAMS=$(jq -n \
             --arg deploy_b64 "$DEPLOY_B64" \
+            --arg nginx_script_b64 "$NGINX_SCRIPT_B64" \
+            --arg nginx_perf_b64 "$NGINX_PERF_B64" \
+            --arg nginx_prod_b64 "$NGINX_PROD_B64" \
             --arg img "$IMAGE_URI" \
             --arg region "$AWS_REGION" \
             '{commands: [
               "set -euo pipefail",
-              "mkdir -p /home/ec2-user/codemasti/scripts",
+              "mkdir -p /home/ec2-user/codemasti/scripts /home/ec2-user/codemasti/nginx",
               ("echo " + $deploy_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/deploy-prod-container.sh"),
-              "chmod +x /home/ec2-user/codemasti/scripts/deploy-prod-container.sh",
-              "chown -R ec2-user:ec2-user /home/ec2-user/codemasti/scripts",
-              ("bash /home/ec2-user/codemasti/scripts/deploy-prod-container.sh \"" + $img + "\" \"" + $region + "\"")
+              ("echo " + $nginx_script_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/apply-nginx-config.sh"),
+              ("echo " + $nginx_perf_b64 + " | base64 -d > /home/ec2-user/codemasti/nginx/00-performance.conf"),
+              ("echo " + $nginx_prod_b64 + " | base64 -d > /home/ec2-user/codemasti/nginx/codemasti.conf"),
+              "chmod +x /home/ec2-user/codemasti/scripts/deploy-prod-container.sh /home/ec2-user/codemasti/scripts/apply-nginx-config.sh",
+              "chown -R ec2-user:ec2-user /home/ec2-user/codemasti/scripts /home/ec2-user/codemasti/nginx",
+              ("bash /home/ec2-user/codemasti/scripts/deploy-prod-container.sh \"" + $img + "\" \"" + $region + "\""),
+              "bash /home/ec2-user/codemasti/scripts/apply-nginx-config.sh /home/ec2-user/codemasti/nginx/00-performance.conf /home/ec2-user/codemasti/nginx/codemasti.conf codemasti.conf server.codemasti.com"
             ]}')
 
           CMD_ID=$(aws ssm send-command \

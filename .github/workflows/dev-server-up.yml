@@ -100,7 +100,7 @@ jobs:
           echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Sync lifecycle scripts and start dev container on EC2 via SSM
+      - name: Sync lifecycle scripts, start dev container, and apply dev Nginx config on EC2 via SSM
         env:
           IMAGE_URI: ${{ steps.build-image.outputs.image_uri }}
           COMMIT_SHA: ${{ steps.build-image.outputs.commit_sha }}
@@ -109,22 +109,32 @@ jobs:
         run: |
           START_B64=$(base64 -w0 deploy/start-dev-container.sh)
           STOP_B64=$(base64 -w0 deploy/stop-dev-container.sh)
+          NGINX_SCRIPT_B64=$(base64 -w0 deploy/apply-nginx-config.sh)
+          NGINX_PERF_B64=$(base64 -w0 deploy/nginx-performance.conf)
+          NGINX_DEV_B64=$(base64 -w0 deploy/nginx-codemasti-dev.conf)
 
           PARAMS=$(jq -n \
             --arg start_b64 "$START_B64" \
             --arg stop_b64 "$STOP_B64" \
+            --arg nginx_script_b64 "$NGINX_SCRIPT_B64" \
+            --arg nginx_perf_b64 "$NGINX_PERF_B64" \
+            --arg nginx_dev_b64 "$NGINX_DEV_B64" \
             --arg img "$IMAGE_URI" \
             --arg sched "$ENABLE_SCHEDULERS" \
             --arg hours "$AUTO_STOP_HOURS" \
             --arg region "$AWS_REGION" \
             '{commands: [
               "set -euo pipefail",
-              "mkdir -p /home/ec2-user/codemasti/scripts",
+              "mkdir -p /home/ec2-user/codemasti/scripts /home/ec2-user/codemasti/nginx",
               ("echo " + $start_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/start-dev-container.sh"),
               ("echo " + $stop_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/stop-dev-container.sh"),
-              "chmod +x /home/ec2-user/codemasti/scripts/start-dev-container.sh /home/ec2-user/codemasti/scripts/stop-dev-container.sh",
-              "chown -R ec2-user:ec2-user /home/ec2-user/codemasti/scripts",
-              ("bash /home/ec2-user/codemasti/scripts/start-dev-container.sh \"" + $img + "\" \"" + $sched + "\" \"" + $hours + "\" \"" + $region + "\"")
+              ("echo " + $nginx_script_b64 + " | base64 -d > /home/ec2-user/codemasti/scripts/apply-nginx-config.sh"),
+              ("echo " + $nginx_perf_b64 + " | base64 -d > /home/ec2-user/codemasti/nginx/00-performance.conf"),
+              ("echo " + $nginx_dev_b64 + " | base64 -d > /home/ec2-user/codemasti/nginx/codemasti-dev.conf"),
+              "chmod +x /home/ec2-user/codemasti/scripts/start-dev-container.sh /home/ec2-user/codemasti/scripts/stop-dev-container.sh /home/ec2-user/codemasti/scripts/apply-nginx-config.sh",
+              "chown -R ec2-user:ec2-user /home/ec2-user/codemasti/scripts /home/ec2-user/codemasti/nginx",
+              ("bash /home/ec2-user/codemasti/scripts/start-dev-container.sh \"" + $img + "\" \"" + $sched + "\" \"" + $hours + "\" \"" + $region + "\""),
+              "bash /home/ec2-user/codemasti/scripts/apply-nginx-config.sh /home/ec2-user/codemasti/nginx/00-performance.conf /home/ec2-user/codemasti/nginx/codemasti-dev.conf codemasti-dev.conf dev.server.codemasti.com"
             ]}')
 
           CMD_ID=$(aws ssm send-command \
